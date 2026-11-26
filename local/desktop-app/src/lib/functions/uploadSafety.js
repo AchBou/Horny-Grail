@@ -56,3 +56,17 @@ export async function confirmStoredFiles(files, checkIntegrity) {
   }
   return { confirmed, errors };
 }
+
+/**
+ * Why a file must not be uploaded, from what its first bytes are (see the Rust command
+ * `inspect_media_header`), or null when it is real media. A failed check (null header) is
+ * not treated as a problem; the upload itself will then report any error.
+ * @param {string} name
+ * @param {{ kind: string | null, looks_like: string | null } | null} header
+ * @returns {string | null}
+ */
+export function describeMediaProblem(name, header) {
+  if (!header || header.kind) return null;
+  const ext = (name.split('.').pop() || '').toUpperCase();
+  return `Not a real ${ext} file: it is ${header.looks_like || 'unknown data'}. Nothing was uploaded.`;
+}

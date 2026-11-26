@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyIntegrity, confirmStoredFiles, isSafelyStored } from '../src/lib/functions/uploadSafety.js';
+import { classifyIntegrity, confirmStoredFiles, describeMediaProblem, isSafelyStored } from '../src/lib/functions/uploadSafety.js';
 
 const complete = { id: 'a', metadataExists: true, originalExists: true, thumbnailExists: true, repairRequired: false, missing: [] };
 
@@ -52,4 +52,14 @@ test('a file without a hash is never confirmed', async () => {
   const { confirmed } = await confirmStoredFiles([{ path: 'x', name: 'x.jpg', hash: '' }], async () => complete);
 
   assert.deepEqual(confirmed, []);
+});
+
+test('a file whose bytes are not media gets a plain reason and is never uploaded', () => {
+  assert.equal(
+    describeMediaProblem('1786478087649009.webm', { kind: null, looks_like: 'a web page' }),
+    'Not a real WEBM file: it is a web page. Nothing was uploaded.'
+  );
+  assert.equal(describeMediaProblem('clip.webm', { kind: 'webm', looks_like: null }), null);
+  assert.equal(describeMediaProblem('clip.webm', { kind: 'mp4', looks_like: null }), null, 'real media under another name still uploads');
+  assert.equal(describeMediaProblem('clip.webm', null), null, 'a failed check is not a verdict');
 });

@@ -10,12 +10,13 @@
   import { checkAssetIntegrityByHex } from "$lib/functions/checkAssetIntegrity.js";
   import { deleteFromGrail } from "$lib/functions/grailItems.js";
   import { moveUploadedToRecycleBin } from "$lib/functions/recycleUploaded.js";
-  import { classifyIntegrity } from "$lib/functions/uploadSafety.js";
+  import { classifyIntegrity, describeMediaProblem } from "$lib/functions/uploadSafety.js";
+  import { inspectMediaHeader, moveNotMediaToRecycleBin } from "$lib/functions/mediaCheck.js";
   import { fetchTagSummary, updateItemTags } from "$lib/functions/tags.js";
   import TagEditor from "$lib/components/TagEditor.svelte";
   import WatchView from "$lib/components/WatchView.svelte";
   import { openPath } from "@tauri-apps/plugin-opener";
-  import { requestVideoPreview } from "$lib/functions/videoPreview.js";
+  import { forgetVideoPreview, requestVideoPreview } from "$lib/functions/videoPreview.js";
   import { join } from "@tauri-apps/api/path";
 
 
@@ -55,6 +56,8 @@
   let fileCheckStatus = $state<{[key: string]: FileCheckStatus}>({});
   let fileRepairNeeded = $state<{[key: string]: boolean}>({});
   let fileMissingParts = $state<{[key: string]: string[]}>({});
+  // Files whose bytes are not real media (e.g. a web page saved as .webm): the reason, by path.
+  let fileProblem = $state<{[key: string]: string}>({});
   let isScanningMetadata = $state(false);
   let scannedMetadataCount = $state(0);
   let totalMetadataCount = $state(0);
@@ -149,7 +152,7 @@
 
   // Which list tab a file belongs to. A file stays in "New" while it uploads, then moves on.
   function getFileCategory(file: FileEntry): FileCategory {
-    if (uploadStatus[file.path] === 'failed' || fileCheckStatus[file.path] === 'failed') return 'failed';
+    if (uploadStatus[file.path] === 'failed' || fileCheckStatus[file.path] === 'failed' || fileProblem[file.path]) return 'failed';
     if (fileCheckStatus[file.path] !== 'done') return 'checking';
     if (fileExists[file.path]) return fileRepairNeeded[file.path] ? 'repair' : 'uploaded';
     return 'new';
@@ -178,7 +181,8 @@
 
   // Video rows show a frame from the file once the row scrolls into view.
   let videoPreviews = $state<{[path: string]: string}>({});
-  let videoPreviewFailed = $state<{[path: string]: boolean}>({});
+  // Why a local video preview could not be made, by path (shown on hover over the icon).
+  let videoPreviewFailed = $state<{[path: string]: string}>({});
 
   function isVideoFile(name: string): boolean {
     return isVideoExt(getFileExt(name));
@@ -192,7 +196,7 @@
         .then((url) => { videoPreviews[file.path] = url; })
         .catch((error) => {
           console.warn("No preview frame for", file.path, error);
-          videoPreviewFailed[file.path] = true;
+          videoPreviewFailed[file.path] = `No preview: ${getErrorDetail(error)}`;
         });
     }, { rootMargin: "300px" });
     observer.observe(node);
@@ -286,6 +290,7 @@
     const nextStatus = { ...fileCheckStatus };
     const nextRepairNeeded = { ...fileRepairNeeded };
     const nextMissingParts = { ...fileMissingParts };
+    const nextProblem = { ...fileProblem };
     for (const rawPath of paths) {
       const normalized = rawPath.replace(/\//g, '\\');
       fileDetailsCache.delete(normalized);
@@ -294,6 +299,7 @@
       delete nextStatus[normalized];
       delete nextRepairNeeded[normalized];
       delete nextMissingParts[normalized];
+      delete nextProblem[normalized];
     }
 
     fileHashes = nextHashes;
@@ -301,6 +307,7 @@
     fileCheckStatus = nextStatus;
     fileRepairNeeded = nextRepairNeeded;
     fileMissingParts = nextMissingParts;
+    fileProblem = nextProblem;
   }
 
   async function hydrateFileMetadata(filesToCheck: FileEntry[], generation: number): Promise<void> {
@@ -333,6 +340,10 @@
         const f = filesToCheck[i];
         try {
           const hex = await computeFileHash(f.path);
+          const problem = describeMediaProblem(f.name, await inspectMediaHeader(f.path));
+          if (generation !== scanGeneration) return;
+          if (problem) fileProblem[f.path] = problem;
+          else delete fileProblem[f.path];
           const integrity = await checkAssetIntegrityByHex(hex);
           if (!integrity) {
             throw new Error("Integrity check failed");
@@ -440,11 +451,11 @@
       const normalizedPath = path.replace(/\//g, '\\');
       
       // Set up a file watcher for the directory
-      unwatchFn = await watch(normalizedPath, async (event) => {
+      unwatchFn = await watch(normalizedPath, async (event) => {
         try {
           // Update last change timestamp
           lastChangeDetected = new Date();
-          
+          
           resetFileMetadata((event.paths || []).map((path) => path.replace(/\//g, '\\')));
           
           // Increment pending updates counter
@@ -460,7 +471,7 @@
           updateTimeout = setTimeout(async () => {
             try {
               // Refresh in place: keep the list on screen and only re-check changed files.
-              await loadFiles(normalizedPath, { quiet: true });
+              await loadFiles(normalizedPath, { quiet: true });
             } catch (timeoutError) {
               console.error("Error in delayed file update:", timeoutError);
             } finally {
@@ -482,7 +493,7 @@
       });
       
       // Set watching state to true
-      isWatching = true;
+      isWatching = true;
     } catch (error) {
       console.error("Error setting up file watcher:", error);
       const errorMsg = error instanceof Error ? error.message : "Unknown error";
@@ -575,6 +586,11 @@
     }
     if (!isMediaFile(file.name)) {
       return; // Skip unsupported files
+    }
+    if (fileProblem[file.path]) {
+      uploadStatus[file.path] = "failed";
+      errorMessage = `${file.name}: ${fileProblem[file.path]}`;
+      return;
     }
     try {
       // Update status
@@ -719,6 +735,12 @@
       fileRepairNeeded[file.path] = false;
       fileMissingParts[file.path] = [];
       uploadStatus[file.path] = "completed";
+      noticeMessage = `New cover uploaded for ${file.name}.`;
+      // Try the local preview again too, in case it failed earlier.
+      if (isVideoFile(file.name) && !videoPreviews[file.path]) {
+        forgetVideoPreview(file.path);
+        delete videoPreviewFailed[file.path];
+      }
       void refreshFileIntegrity(file.path, fileHash);
     } catch (error) {
       console.error("Error regenerating thumbnail:", error);
@@ -785,6 +807,7 @@
         isMediaFile(f.name) &&
         fileCheckStatus[f.path] === "done" &&
         !fileExists[f.path] &&
+        !fileProblem[f.path] &&
         uploadStatus[f.path] !== "completed"
     );
   }
@@ -908,6 +931,37 @@
       for (const file of removable) uploadStatus[file.path] = 'completed';
       errorMessage = `Could not remove files from this PC: ${getErrorDetail(error)}`;
       return 0;
+    } finally {
+      isRemoving = false;
+    }
+  }
+
+  /** Files flagged as not real media; they were never uploaded. */
+  const notMediaFiles = $derived(files.filter((file) => fileProblem[file.path] && fileHashes[file.path]));
+
+  async function recycleNotMedia(targets: FileEntry[]): Promise<void> {
+    if (!selectedPath || targets.length === 0) return;
+    const confirmed = window.confirm(
+      `Move ${targets.length === 1 ? targets[0].name : `${targets.length} files`} to the Recycle Bin?\n\n` +
+      `${targets.length === 1 ? 'It is' : 'They are'} not real media and ${targets.length === 1 ? 'was' : 'were'} never uploaded. ` +
+      `You can restore ${targets.length === 1 ? 'it' : 'them'} from the Recycle Bin.`
+    );
+    if (!confirmed) return;
+    isRemoving = true;
+    try {
+      const { moved, errors } = await moveNotMediaToRecycleBin(
+        selectedPath,
+        targets.map((file) => ({ path: file.path, hash: fileHashes[file.path] }))
+      );
+      const movedSet = new Set(moved.map((path) => path.replace(/\//g, '\\')));
+      files = files.filter((file) => !movedSet.has(file.path));
+      resetFileMetadata([...movedSet]);
+      for (const path of movedSet) delete uploadStatus[path];
+      if (errors.length > 0) errorMessage = `Kept ${errors.length} file${errors.length === 1 ? '' : 's'}: ${errors.join('; ')}`;
+      else errorMessage = "";
+      if (moved.length > 0) noticeMessage = `Moved ${moved.length} file${moved.length === 1 ? '' : 's'} to the Recycle Bin.`;
+    } catch (error) {
+      errorMessage = `Could not move the files: ${getErrorDetail(error)}`;
     } finally {
       isRemoving = false;
     }
@@ -1108,7 +1162,7 @@
                 {:else if isVideoFile(file.name) && !videoPreviewFailed[file.path]}
                   <span class="file-preview file-preview-icon" use:lazyVideoPreview={file} title="Loading a frame…">{getIconForFile(file.name)}</span>
                 {:else}
-                  <span class="file-preview file-preview-icon" title={getFileExt(file.name).toUpperCase()}>{getIconForFile(file.name)}</span>
+                  <span class="file-preview file-preview-icon" title={videoPreviewFailed[file.path] || getFileExt(file.name).toUpperCase()}>{getIconForFile(file.name)}</span>
                 {/if}
                 {#if isVideoFile(file.name)}<span class="video-badge">▶</span>{/if}
               </button>
@@ -1121,7 +1175,9 @@
                     <span class="copied-badge">Copied</span>
                   {/if}
                 </div>
-                {#if fileCheckStatus[file.path] === "done" && getFileCategory(file) !== 'repair'}
+                {#if fileProblem[file.path]}
+                  <span class="problem-text">{fileProblem[file.path]}</span>
+                {:else if fileCheckStatus[file.path] === "done" && getFileCategory(file) !== 'repair'}
                   {#if fileExists[file.path]}
                     <TagEditor
                       compact
@@ -1149,7 +1205,10 @@
               </div>
 
               <div class="file-actions">
-                {#if fileCheckStatus[file.path] === "failed"}
+                {#if fileProblem[file.path]}
+                  <span class="badge danger">Not media</span>
+                  <button onclick={() => recycleNotMedia([file])} class="secondary-button small" disabled={isRemoving || isUploading}>Move to Recycle Bin</button>
+                {:else if fileCheckStatus[file.path] === "failed"}
                   <span class="badge danger" title="This file could not be checked against the Grail">Check failed</span>
                 {:else if fileCheckStatus[file.path] !== "done"}
                   <span class="badge info" title="Computing the hash and checking whether this file is already in the Grail">Checking…</span>
@@ -1207,8 +1266,13 @@
       {/if}
     </div>
 
-    {#if selectedPath && (getEligibleFiles().length > 0 || removableFiles.length > 0 || tabCounts.repair > 0)}
+    {#if selectedPath && (getEligibleFiles().length > 0 || removableFiles.length > 0 || tabCounts.repair > 0 || notMediaFiles.length > 0)}
       <div class="bottom-actions">
+        {#if notMediaFiles.length > 1}
+          <button onclick={() => recycleNotMedia(notMediaFiles)} class="secondary-button" disabled={isUploading || isRemoving} title="These files are not real media and were never uploaded">
+            Move {notMediaFiles.length} non-media files to Recycle Bin
+          </button>
+        {/if}
         {#if removableFiles.length > 0}
           <button
             onclick={handleRemoveAllUploaded}
@@ -1796,6 +1860,11 @@
     background: var(--success-bg);
     color: var(--success-text);
     font-size: 0.72rem;
+  }
+
+  .problem-text {
+    color: var(--danger);
+    font-size: 0.82rem;
   }
 
   .file-actions {

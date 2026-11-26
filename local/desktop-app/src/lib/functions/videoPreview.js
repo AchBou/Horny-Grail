@@ -44,8 +44,18 @@ export function requestVideoPreview(path, modifiedAt = 0) {
       });
       return URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
     });
-    // A failed frame (corrupt video) is not retried during the session.
+    // A failed frame is not retried by scrolling; forgetVideoPreview() allows another try.
     cache.set(key, pending);
   }
   return pending;
+}
+
+/**
+ * Drops a cached frame (or failure) for a path so the next request runs ffmpeg again.
+ * @param {string} path
+ */
+export function forgetVideoPreview(path) {
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(`${path}|`)) cache.delete(key);
+  }
 }
