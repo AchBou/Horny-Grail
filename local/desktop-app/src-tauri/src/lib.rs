@@ -210,6 +210,72 @@ fn video_thumbnail(ffmpeg_path: &str, path: &str, max_dimension: Option<u32>, qu
     Ok(bytes)
 }
 
+/// What a file's first bytes say it is. `kind` is the media type the bytes match (whatever the
+/// file is named), or None; `looks_like` describes what the bytes look like instead.
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct MediaHeader {
+    kind: Option<&'static str>,
+    looks_like: Option<&'static str>,
+}
+
+fn sniff_media(bytes: &[u8]) -> MediaHeader {
+    let kind = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpeg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp")
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        Some("tiff")
+    } else if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some("webm")
+    } else if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        Some("mp4")
+    } else {
+        None
+    };
+    if kind.is_some() {
+        return MediaHeader { kind, looks_like: None };
+    }
+
+    let text = String::from_utf8_lossy(bytes);
+    let start = text.trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+    let looks_like = if bytes.is_empty() {
+        "an empty file"
+    } else if start.starts_with("<!doctype") || start.starts_with("<html") {
+        "a web page"
+    } else if start.starts_with('{') || start.starts_with('<') {
+        "a text file"
+    } else {
+        "unknown data"
+    };
+    MediaHeader { kind: None, looks_like: Some(looks_like) }
+}
+
+/// Reads only the first bytes of a file to tell real media from look-alikes (for example a web
+/// page saved with a .webm name), so they can be flagged before anything is uploaded.
+#[tauri::command]
+async fn inspect_media_header(path: String) -> Result<MediaHeader, String> {
+    run_blocking(move || {
+        let mut file = File::open(&path).map_err(|e| format!("{}: {}", path, e))?;
+        let mut buffer = [0u8; 32];
+        let mut read = 0;
+        while read < buffer.len() {
+            let n = file.read(&mut buffer[read..]).map_err(|e| format!("{}: {}", path, e))?;
+            if n == 0 {
+                break;
+            }
+            read += n;
+        }
+        Ok(sniff_media(&buffer[..read]))
+    })
+    .await
+}
+
 /// A file the uploader may remove from the PC: where it is, and the hash the server confirmed.
 #[derive(serde::Deserialize)]
 struct UploadedFile {
@@ -278,6 +344,7 @@ pub fn run() {
             compute_sha256_streaming,
             generate_thumbnail,
             generate_video_thumbnail,
+            inspect_media_header,
             move_uploaded_to_recycle_bin
         ])
         .run(tauri::generate_context!())
@@ -295,6 +362,34 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("horny-grail-tests-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir.join(name)
+    }
+
+    #[test]
+    fn sniff_recognises_every_supported_media_type() {
+        let cases: [(&[u8], &str); 9] = [
+            (&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10], "jpeg"),
+            (&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0], "png"),
+            (b"GIF89a....", "gif"),
+            (b"RIFF\x10\0\0\0WEBPVP8 ", "webp"),
+            (b"BM6\0\0\0", "bmp"),
+            (b"II*\0\x08\0", "tiff"),
+            (&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42], "webm"),
+            (b"\0\0\0\x20ftypisom", "mp4"),
+            (b"\0\0\0\x14ftypqt  ", "mp4"),
+        ];
+        for (bytes, kind) in cases {
+            assert_eq!(sniff_media(bytes), MediaHeader { kind: Some(kind), looks_like: None }, "{kind}");
+        }
+    }
+
+    #[test]
+    fn sniff_tells_what_a_fake_media_file_really_is() {
+        assert_eq!(sniff_media(b"<!DOCTYPE html><html>").looks_like, Some("a web page"));
+        assert_eq!(sniff_media(b"\xEF\xBB\xBF  <html lang=en>").looks_like, Some("a web page"));
+        assert_eq!(sniff_media(b"{\"error\":\"expired\"}").looks_like, Some("a text file"));
+        assert_eq!(sniff_media(b"").looks_like, Some("an empty file"));
+        assert_eq!(sniff_media(&[0x00, 0x01, 0x02, 0x03, 0x04]).looks_like, Some("unknown data"));
+        assert_eq!(sniff_media(b"<!DOCTYPE html>").kind, None);
     }
 
     #[test]
