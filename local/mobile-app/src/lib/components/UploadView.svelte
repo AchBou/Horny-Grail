@@ -21,6 +21,9 @@
    *   copiedLocalId: string | null,
    *   showQueue: boolean,
    *   onPick: () => void,
+   *   phoneNotice?: { text: string, tone: string } | null,
+   *   pickerLabel?: string | null,
+   *   onChangePicker?: () => void,
    *   onBack: () => void,
    *   onRequestDeleteAll: () => void,
    *   onCopyName: (item: any) => void,
@@ -41,6 +44,9 @@
     copiedLocalId,
     showQueue = $bindable(),
     onPick,
+    phoneNotice = null,
+    pickerLabel,
+    onChangePicker,
     onBack,
     onRequestDeleteAll,
     onCopyName,
@@ -55,6 +61,15 @@
   <button class="primary-button" type="button" onclick={onPick}>
     Choose files
   </button>
+  {#if pickerLabel !== undefined}
+    <p class="picker-line">
+      {#if pickerLabel}Opens in {pickerLabel}{:else}You'll choose which app opens{/if}
+      · <button class="text-button strong" type="button" onclick={onChangePicker}>Change</button>
+    </p>
+  {/if}
+  {#if phoneNotice}
+    <p class={`phone-notice ${phoneNotice.tone}`} role="status">{phoneNotice.text}</p>
+  {/if}
   {#if items.length === 0}
     <p class="upload-copy">Pick photos and videos. Anything already in the Grail is skipped, and once a file is saved you can delete it from the phone.</p>
   {/if}
@@ -126,6 +141,10 @@
                 <p class={`message ${item.status === 'failed' ? 'error-text' : item.status === 'cancelled' ? 'warning' : 'success'}`}>{item.message}</p>
               {/if}
 
+              {#if item.phoneNote}
+                <p class={`message phone-note ${item.phoneNoteTone}`}>{item.phoneNote}</p>
+              {/if}
+
               {#if item.error}
                 <p class="message error-text">{item.error}</p>
               {/if}
@@ -160,6 +179,61 @@
 {/if}
 
 <style>
+  .phone-notice {
+    margin: 0;
+    padding: 0.7rem 0.85rem;
+    border-radius: 0.9rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .phone-notice.success {
+    background: rgba(46, 125, 80, 0.12);
+    color: #1f5c3a;
+  }
+
+  .phone-notice.warning {
+    background: rgba(176, 120, 30, 0.14);
+    color: #6b4a12;
+  }
+
+  .phone-notice.error {
+    background: rgba(190, 60, 45, 0.12);
+    color: #8a2a1f;
+  }
+
+  .message.phone-note {
+    font-weight: 700;
+  }
+
+  .message.phone-note.success {
+    color: #9be3b4;
+  }
+
+  .message.phone-note.warning,
+  .message.phone-note.pending {
+    color: #ffd395;
+  }
+
+  .message.phone-note.error {
+    color: #ffb4a6;
+  }
+
+  .picker-line {
+    margin: -0.35rem 0 0;
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    text-align: center;
+  }
+
+  .picker-line .text-button.strong {
+    padding: 0.35rem 0.15rem;
+    color: var(--text-strong, #33261f);
+    font-size: inherit;
+    text-decoration: underline;
+  }
+
   .upload-copy {
     color: var(--text-body);
     line-height: 1.38;

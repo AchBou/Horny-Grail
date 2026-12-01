@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
@@ -38,19 +41,93 @@ public class HornyGrailMediaPlugin extends Plugin {
     private static final int DEFAULT_JPEG_QUALITY = 90;
     private static final int BACKGROUND_COLOR = Color.rgb(17, 24, 39);
 
-    @PluginMethod
-    public void pickMedia(PluginCall call) {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+    private static final String[] PICKABLE_MIME_TYPES = {
+        "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/tiff",
+        "video/webm", "video/mp4"
+    };
+    // Android's own Files picker is offered as "Files" (ACTION_OPEN_DOCUMENT); these system
+    // pickers are left out of the app list because they duplicate it or the photo picker.
+    private static final java.util.Set<String> HIDDEN_PICKER_PACKAGES = new java.util.HashSet<>(java.util.Arrays.asList(
+        "com.google.android.documentsui",
+        "com.android.documentsui",
+        "com.google.android.photopicker",
+        "com.android.photopicker",
+        "com.google.android.providers.media.module",
+        "com.android.providers.media.module"
+    ));
+    private static final int PICKER_ICON_SIZE = 96;
+
+    private Intent getContentIntent() {
+        return new Intent(Intent.ACTION_GET_CONTENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/tiff",
-                "video/webm", "video/mp4"
-            })
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            .putExtra(Intent.EXTRA_MIME_TYPES, PICKABLE_MIME_TYPES);
+    }
+
+    /** Apps that can hand photos and videos to the app (Gallery, My Files, Photos...). */
+    @PluginMethod
+    public void listPickerApps(PluginCall call) {
+        PackageManager packageManager = getContext().getPackageManager();
+        JSArray apps = new JSArray();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (ResolveInfo info : packageManager.queryIntentActivities(getContentIntent(), 0)) {
+            String packageName = info.activityInfo.packageName;
+            if (HIDDEN_PICKER_PACKAGES.contains(packageName) || !seen.add(packageName)) {
+                continue;
+            }
+            JSObject app = new JSObject();
+            app.put("packageName", packageName);
+            app.put("label", String.valueOf(info.loadLabel(packageManager)));
+            String icon = iconToBase64(info.loadIcon(packageManager));
+            if (icon != null) {
+                app.put("icon", icon);
+            }
+            apps.put(app);
+        }
+        JSObject response = new JSObject();
+        response.put("apps", apps);
+        call.resolve(response);
+    }
+
+    private String iconToBase64(Drawable drawable) {
+        try {
+            Bitmap bitmap = Bitmap.createBitmap(PICKER_ICON_SIZE, PICKER_ICON_SIZE, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            drawable.setBounds(0, 0, PICKER_ICON_SIZE, PICKER_ICON_SIZE);
+            drawable.draw(canvas);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
+            bitmap.recycle();
+            return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Opens Android's Files picker, or the app named by packageName (from listPickerApps).
+     */
+    @PluginMethod
+    public void pickMedia(PluginCall call) {
+        String packageName = call.getString("packageName");
+        Intent intent;
+        if (packageName != null && !packageName.isEmpty()) {
+            intent = getContentIntent().setPackage(packageName);
+            if (intent.resolveActivity(getContext().getPackageManager()) == null) {
+                call.reject("That app can no longer pick files");
+                return;
+            }
+        } else {
+            intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                .putExtra(Intent.EXTRA_MIME_TYPES, PICKABLE_MIME_TYPES)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        }
         startActivityForResult(call, intent, "handleMediaPick");
     }
 

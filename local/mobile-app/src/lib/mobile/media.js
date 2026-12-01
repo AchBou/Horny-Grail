@@ -33,13 +33,50 @@ function attachNativeMediaMetadata(file, sourceUri, sourcePath) {
   return file;
 }
 
-export async function pickNativeMedia() {
+const PICKER_CHOICE_KEY = 'hornygrail.pickerApp';
+export const FILES_PICKER = Object.freeze({ packageName: null, label: 'Files' });
+
+/** The app the user last chose to pick files with, or null when they have not chosen yet. */
+export function loadPickerChoice() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(PICKER_CHOICE_KEY) || 'null');
+    if (saved && typeof saved.label === 'string') {
+      return { packageName: saved.packageName || null, label: saved.label };
+    }
+  } catch {
+    // A broken saved value just means asking again.
+  }
+  return null;
+}
+
+export function savePickerChoice(choice) {
+  if (choice) {
+    window.localStorage.setItem(PICKER_CHOICE_KEY, JSON.stringify({ packageName: choice.packageName || null, label: choice.label }));
+  } else {
+    window.localStorage.removeItem(PICKER_CHOICE_KEY);
+  }
+}
+
+/** Installed apps that can hand photos and videos over (Gallery, My Files, Photos...). */
+export async function listPickerApps() {
+  if (!Capacitor.isNativePlatform()) {
+    return [];
+  }
+  const result = await HornyGrailMedia.listPickerApps();
+  return Array.isArray(result?.apps) ? result.apps : [];
+}
+
+/**
+ * Opens Android's Files picker, or the app with packageName. Returns null off-device.
+ * @param {string | null} [packageName]
+ */
+export async function pickNativeMedia(packageName = null) {
   if (!Capacitor.isNativePlatform()) {
     return null;
   }
 
   allowNextBackground();
-  const result = await HornyGrailMedia.pickMedia();
+  const result = await HornyGrailMedia.pickMedia(packageName ? { packageName } : {});
   const items = Array.isArray(result?.items) ? result.items : [];
   return Promise.all(items.map(async (item) => {
     const response = await fetch(Capacitor.convertFileSrc(item.cachePath));
