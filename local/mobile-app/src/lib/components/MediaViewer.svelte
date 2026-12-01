@@ -1,6 +1,12 @@
 <script module>
   // Sound stays as the user last set it, so unmuting once carries on to the next videos.
   const sound = $state({ muted: true });
+
+  // Autoplay: photos stay for `seconds`, videos play to the end, then the next item shows.
+  // The photo time is remembered; autoplay itself stops when the viewer closes.
+  const SECONDS_KEY = 'hornygrail.autoplaySeconds';
+  const AUTOPLAY_STEPS = [3, 5, 8, 12, 20];
+  const autoplay = $state({ on: false, seconds: 5 });
 </script>
 
 <script>
@@ -23,13 +29,55 @@
   let { item, position, hasPrev, hasNext, onPrev, onNext, onClose, onTag } = $props();
 
   let failed = $state(false);
+  let imageReady = $state(false);
   let showInfo = $state(false);
   let touchStart = null;
+  let wakeLock = null;
 
   $effect(() => {
     item.id;
     failed = false;
+    imageReady = false;
   });
+
+  // Next item, or stop at the end of what there is to show.
+  function advance() {
+    if (hasNext) onNext();
+    else autoplay.on = false;
+  }
+
+  // Photos wait until they have loaded so a slow one still gets its full time; a file that
+  // fails to load is skipped quickly.
+  $effect(() => {
+    if (!autoplay.on) return;
+    let delay = null;
+    if (failed) delay = 1500;
+    else if (item.kind !== 'video' && imageReady) delay = autoplay.seconds * 1000;
+    if (delay === null) return;
+    const timer = setTimeout(advance, delay);
+    return () => clearTimeout(timer);
+  });
+
+  // Keep the screen on while autoplay runs, where the WebView allows it.
+  $effect(() => {
+    if (!autoplay.on) return;
+    let released = false;
+    navigator.wakeLock?.request('screen').then((lock) => {
+      if (released) lock.release();
+      else wakeLock = lock;
+    }).catch(() => {});
+    return () => {
+      released = true;
+      wakeLock?.release().catch(() => {});
+      wakeLock = null;
+    };
+  });
+
+  function nextSeconds() {
+    const at = AUTOPLAY_STEPS.indexOf(autoplay.seconds);
+    autoplay.seconds = AUTOPLAY_STEPS[(at + 1) % AUTOPLAY_STEPS.length];
+    localStorage.setItem(SECONDS_KEY, String(autoplay.seconds));
+  }
 
   function formatDate(value) {
     if (!value) return 'Unknown';
@@ -62,8 +110,11 @@
   onMount(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const saved = Number(localStorage.getItem(SECONDS_KEY));
+    if (AUTOPLAY_STEPS.includes(saved)) autoplay.seconds = saved;
     return () => {
       document.body.style.overflow = previous;
+      autoplay.on = false;
     };
   });
 </script>
@@ -83,25 +134,51 @@
           poster={item.thumbnailUrl}
           controls
           autoplay
-          loop
+          loop={!autoplay.on}
           playsinline
           bind:muted={sound.muted}
+          onended={() => autoplay.on && advance()}
           onerror={() => (failed = true)}
         ></video>
       {:else}
-        <img class="media" src={item.fileUrl} alt="" onerror={() => (failed = true)} />
+        <img class="media" src={item.fileUrl} alt="" onload={() => (imageReady = true)} onerror={() => (failed = true)} />
       {/if}
     {/key}
   </div>
+
+  {#if autoplay.on && imageReady && !failed && item.kind !== 'video'}
+    {#key `${item.id}-${autoplay.seconds}`}
+      <div class="autoplay-progress" style={`animation-duration: ${autoplay.seconds}s`} aria-hidden="true"></div>
+    {/key}
+  {/if}
 
   <div class="top-bar">
     <button class="round" type="button" onclick={onClose} aria-label="Close">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
     </button>
     <span class="position">{position}</span>
-    <button class="round" type="button" class:on={showInfo} aria-pressed={showInfo} onclick={() => (showInfo = !showInfo)} aria-label="Details">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 10.5v5M12 7.5h.01" /></svg>
-    </button>
+    <div class="top-actions">
+      {#if autoplay.on}
+        <button class="pill" type="button" onclick={nextSeconds} aria-label={`Photo time ${autoplay.seconds} seconds, change`}>{autoplay.seconds}s</button>
+      {/if}
+      <button
+        class="round"
+        type="button"
+        class:playing={autoplay.on}
+        aria-pressed={autoplay.on}
+        onclick={() => (autoplay.on = !autoplay.on)}
+        aria-label={autoplay.on ? 'Stop autoplay' : 'Autoplay'}
+      >
+        {#if autoplay.on}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
+        {:else}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
+        {/if}
+      </button>
+      <button class="round" type="button" class:on={showInfo} aria-pressed={showInfo} onclick={() => (showInfo = !showInfo)} aria-label="Details">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 10.5v5M12 7.5h.01" /></svg>
+      </button>
+    </div>
   </div>
 
   {#if hasPrev}
@@ -209,6 +286,51 @@
 
   .round.on {
     background: rgba(255, 255, 255, 0.25);
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .round.playing {
+    background: rgba(214, 120, 84, 0.9);
+  }
+
+  .pill {
+    height: 36px;
+    padding: 0 13px;
+    border: none;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.55);
+    color: #f5efe8;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 700;
+  }
+
+  .autoplay-progress {
+    position: absolute;
+    top: env(safe-area-inset-top, 0px);
+    left: 0;
+    z-index: 1;
+    width: 100%;
+    height: 3px;
+    background: rgba(214, 120, 84, 0.95);
+    transform-origin: left;
+    animation-name: autoplay-fill;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+  }
+
+  @keyframes autoplay-fill {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
   }
 
   .position {
