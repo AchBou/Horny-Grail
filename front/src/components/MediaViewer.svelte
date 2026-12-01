@@ -1,6 +1,12 @@
 <script module>
 	// Sound stays as the user last set it, so unmuting once carries on to the next videos.
 	const sound = $state({ muted: true });
+
+	// Autoplay: photos stay for `seconds`, videos play to the end, then the next item shows.
+	// The photo time is remembered between visits; autoplay itself stops when the viewer closes.
+	const SECONDS_KEY = 'grail.autoplaySeconds';
+	const AUTOPLAY_STEPS = [3, 5, 8, 12, 20];
+	const autoplay = $state({ on: false, seconds: 5 });
 </script>
 
 <script>
@@ -34,12 +40,46 @@
 	} = $props();
 
 	let failed = $state(false);
+	let imageReady = $state(false);
 	let swipeStart = null;
 
 	$effect(() => {
 		item.id;
 		failed = false;
+		imageReady = false;
 	});
+
+	// Next item, or stop at the end of what there is to show.
+	function advance() {
+		if (hasNext) onNext?.();
+		else autoplay.on = false;
+	}
+
+	// Photos wait until they have loaded so a slow one still gets its full time; a file that
+	// fails to load is skipped quickly.
+	$effect(() => {
+		if (!autoplay.on) return;
+		let delay = null;
+		if (failed) delay = 1500;
+		else if (item.kind !== 'video' && imageReady) delay = autoplay.seconds * 1000;
+		if (delay === null) return;
+		const timer = setTimeout(advance, delay);
+		return () => clearTimeout(timer);
+	});
+
+	function toggleAutoplay() {
+		autoplay.on = !autoplay.on;
+	}
+
+	function nextSeconds() {
+		const at = AUTOPLAY_STEPS.indexOf(autoplay.seconds);
+		autoplay.seconds = AUTOPLAY_STEPS[(at + 1) % AUTOPLAY_STEPS.length];
+		try {
+			localStorage.setItem(SECONDS_KEY, String(autoplay.seconds));
+		} catch {
+			// Private windows may refuse storage; the choice just lasts this visit.
+		}
+	}
 
 	function onKeydown(event) {
 		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -52,6 +92,9 @@
 		} else if (event.key === 'ArrowLeft' && hasPrev) {
 			event.preventDefault();
 			onPrev?.();
+		} else if ((event.key === 'p' || event.key === 'P') && onNext) {
+			event.preventDefault();
+			toggleAutoplay();
 		}
 	}
 
@@ -73,8 +116,15 @@
 	onMount(() => {
 		const previous = document.body.style.overflow;
 		document.body.style.overflow = 'hidden';
+		try {
+			const saved = Number(localStorage.getItem(SECONDS_KEY));
+			if (AUTOPLAY_STEPS.includes(saved)) autoplay.seconds = saved;
+		} catch {
+			// Keep the default.
+		}
 		return () => {
 			document.body.style.overflow = previous;
+			autoplay.on = false;
 		};
 	});
 </script>
@@ -93,19 +143,58 @@
 					src={fileUrlFor(item)}
 					controls
 					autoplay
-					loop
+					loop={!autoplay.on}
 					playsinline
 					bind:muted={sound.muted}
+					onended={() => autoplay.on && advance()}
 					onerror={() => (failed = true)}
 				></video>
 			{:else}
-				<img class="media" src={fileUrlFor(item)} alt="" onerror={() => (failed = true)} />
+				<img
+					class="media"
+					src={fileUrlFor(item)}
+					alt=""
+					onload={() => (imageReady = true)}
+					onerror={() => (failed = true)}
+				/>
 			{/if}
 		{/key}
 	</div>
 
+	{#if autoplay.on && imageReady && !failed && item.kind !== 'video'}
+		{#key `${item.id}-${autoplay.seconds}`}
+			<div class="autoplay-progress" style={`animation-duration: ${autoplay.seconds}s`} aria-hidden="true"></div>
+		{/key}
+	{/if}
+
 	<div class="top-bar">
 		{#if label}<span class="label">{label}</span>{/if}
+		{#if onNext}
+			{#if autoplay.on}
+				<button
+					type="button"
+					class="pill"
+					onclick={nextSeconds}
+					title="Time per photo; videos play to the end"
+					aria-label={`Photo time ${autoplay.seconds} seconds, change`}
+				>{autoplay.seconds}s</button>
+			{/if}
+			<button
+				type="button"
+				class="round"
+				class:active={autoplay.on}
+				onclick={toggleAutoplay}
+				title={autoplay.on ? 'Stop autoplay (P)' : 'Autoplay (P)'}
+				aria-label={autoplay.on ? 'Stop autoplay' : 'Autoplay'}
+				aria-pressed={autoplay.on}
+			>
+				{#if autoplay.on}
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
+				{:else}
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
+				{/if}
+			</button>
+		{/if}
 		<button type="button" class="round" onclick={onClose} title="Close (Esc)" aria-label="Close">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
 		</button>
@@ -230,6 +319,45 @@
 		border-radius: 12px;
 	}
 
+	.pill {
+		height: 36px;
+		padding: 0 14px;
+		border: none;
+		border-radius: 999px;
+		background: rgba(0, 0, 0, 0.55);
+		color: #f3f4f6;
+		font-size: 0.85rem;
+		font-weight: 700;
+	}
+
+	.round.active {
+		background: rgba(231, 76, 60, 0.85);
+	}
+
+	.autoplay-progress {
+		position: absolute;
+		top: 0;
+		left: 0;
+		height: 3px;
+		width: 100%;
+		background: rgba(231, 76, 60, 0.9);
+		transform-origin: left;
+		animation-name: autoplay-fill;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		z-index: 1;
+	}
+
+	@keyframes autoplay-fill {
+		from {
+			transform: scaleX(0);
+		}
+		to {
+			transform: scaleX(1);
+		}
+	}
+
+	.pill:hover,
 	.round:hover,
 	.nav:hover:not(:disabled) {
 		background: rgba(255, 255, 255, 0.2);

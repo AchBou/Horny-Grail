@@ -187,3 +187,39 @@ test.describe('on a phone', () => {
 		await expect(page).toHaveURL(new RegExp(`/image/${order[0]}`));
 	});
 });
+
+test('autoplay moves through photos on a timer, the time can change, and it stops at the end', async ({ page }) => {
+	await page.clock.install();
+	await chip(page, 'beach').click();
+	await expect(tiles(page)).toHaveCount(2);
+	const order = await tileIds(page);
+	await tiles(page).first().click();
+	await expect(viewer(page).locator('img')).toHaveJSProperty('complete', true);
+
+	const play = viewer(page).getByRole('button', { name: 'Autoplay', exact: true });
+	await play.click();
+	const stop = viewer(page).getByRole('button', { name: 'Stop autoplay' });
+	await expect(stop).toHaveAttribute('aria-pressed', 'true');
+	await expect(viewer(page).locator('.pill')).toHaveText('5s');
+
+	await page.clock.runFor(4000);
+	await expect(page).toHaveURL(new RegExp(`/image/${order[0]}`), 'still on the first photo before 5s');
+	await page.clock.runFor(1500);
+	await expect(page).toHaveURL(new RegExp(`/image/${order[1]}`));
+
+	// Photo time cycles and is remembered.
+	await viewer(page).locator('.pill').click();
+	await expect(viewer(page).locator('.pill')).toHaveText('8s');
+	expect(await page.evaluate(() => localStorage.getItem('grail.autoplaySeconds'))).toBe('8');
+
+	// Last item: when its time runs out autoplay switches itself off.
+	await expect(viewer(page).locator('img')).toHaveJSProperty('complete', true);
+	await page.clock.runFor(8500);
+	await expect(viewer(page).getByRole('button', { name: 'Autoplay', exact: true })).toHaveAttribute('aria-pressed', 'false');
+
+	// P toggles it from the keyboard.
+	await page.keyboard.press('p');
+	await expect(stop).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(viewer(page)).toHaveCount(0);
+});
