@@ -19,7 +19,15 @@
   import { getBrowseFilter, setBrowseFilter, toggleBrowseTag } from '$lib/mobile/browseFilter.js';
   import { normalizeMediaViews } from '$lib/mobile/items.js';
   import { clearReadSession, getReadSession, saveReadSession } from '$lib/mobile/readSession.js';
-  import { deleteNativeMedia, pickNativeMedia } from '$lib/mobile/media.js';
+  import {
+    deleteNativeMedia,
+    listPickerApps,
+    loadPickerChoice,
+    pickNativeMedia,
+    savePickerChoice
+  } from '$lib/mobile/media.js';
+  import { Capacitor } from '@capacitor/core';
+  import PickerAppSheet from '$lib/components/PickerAppSheet.svelte';
   import { allowNextBackground, onAppLock, startAppLock } from '$lib/mobile/appLock.js';
   import { runUploadFlow } from '$lib/mobile/uploadFlow.js';
   import { CANCELLABLE_STATUSES, isDeletableFromPhone, uploadProgress } from '$lib/mobile/uploadDisplay.js';
@@ -51,6 +59,12 @@
   let fileInput;
   let showUploadQueue = false;
   let showDeleteAllDialog = false;
+  // Which app Choose files opens (null package = Android's Files picker); asked once, then remembered.
+  const canChoosePickerApp = Capacitor.isNativePlatform();
+  let pickerChoice = canChoosePickerApp ? loadPickerChoice() : null;
+  let showPickerSheet = false;
+  let pickerApps = [];
+  let pickerAppsLoading = false;
   // The app opens on Browse; Add is the other tab.
   let homeMode = 'browse';
   let hasBrowseIntent = true;
@@ -484,30 +498,51 @@
     uploadItems = uploadItems.filter((entry) => entry.localId !== localId);
   }
 
+  // What the last phone delete did, shown at the top of Add (rows show their own note too).
+  let phoneDeleteNotice = null;
+  let phoneDeleteNoticeTimer = null;
+
+  function showPhoneDeleteNotice(counts) {
+    const parts = [];
+    if (counts.deleted > 0) {
+      parts.push(`${counts.deleted} ${counts.deleted === 1 ? 'file' : 'files'} removed from your phone. ${counts.deleted === 1 ? 'It stays' : 'They stay'} safe in the Grail.`);
+    }
+    if (counts.kept > 0) {
+      parts.push(`${counts.kept} kept on the phone (Android's confirmation was cancelled).`);
+    }
+    if (counts.failed > 0) {
+      parts.push(`${counts.failed} could not be removed; see ${counts.failed === 1 ? 'its row' : 'their rows'}.`);
+    }
+    phoneDeleteNotice = parts.length
+      ? { text: parts.join(' '), tone: counts.failed > 0 ? 'error' : counts.deleted > 0 ? 'success' : 'warning' }
+      : null;
+    clearTimeout(phoneDeleteNoticeTimer);
+    phoneDeleteNoticeTimer = setTimeout(() => phoneDeleteNotice = null, 8000);
+  }
+
+  const PHONE_DELETED = { sourceUri: null, phoneNote: 'Removed from phone', phoneNoteTone: 'success', error: null };
+  const PHONE_KEPT = { phoneNote: 'Kept on phone', phoneNoteTone: 'warning', error: null };
+  const phoneFailed = (error, fallback) => ({
+    phoneNote: 'Still on phone',
+    phoneNoteTone: 'error',
+    error: error?.message || fallback
+  });
+
   async function deleteUploadFromPhone(localId) {
     const item = getUploadItem(localId);
     if (!item?.sourceUri) {
       return;
     }
 
-    updateUploadItem(localId, { error: null, message: 'Waiting for Android confirmation' });
+    updateUploadItem(localId, { error: null, phoneNote: 'Waiting for Android confirmation', phoneNoteTone: 'pending' });
     try {
       const result = await deleteNativeMedia(item.sourceUri);
-      if (result?.deleted) {
-        updateUploadItem(localId, {
-          sourceUri: null,
-          message: 'Deleted from phone',
-          error: null
-        });
-      } else {
-        updateUploadItem(localId, { message: 'Kept on phone', error: null });
-      }
+      updateUploadItem(localId, result?.deleted ? PHONE_DELETED : PHONE_KEPT);
+      showPhoneDeleteNotice({ deleted: result?.deleted ? 1 : 0, kept: result?.deleted ? 0 : 1, failed: 0 });
     } catch (error) {
       console.error('Could not delete uploaded media from phone', error);
-      updateUploadItem(localId, {
-        error: error?.message || 'Could not delete this file from phone',
-        message: 'Still on phone'
-      });
+      updateUploadItem(localId, phoneFailed(error, 'Could not delete this file from phone'));
+      showPhoneDeleteNotice({ deleted: 0, kept: 0, failed: 1 });
     }
   }
 
@@ -517,8 +552,9 @@
       return;
     }
 
+    const counts = { deleted: 0, kept: 0, failed: 0 };
     for (const item of items) {
-      updateUploadItem(item.localId, { error: null, message: 'Waiting for Android confirmation' });
+      updateUploadItem(item.localId, { error: null, phoneNote: 'Waiting for Android confirmation', phoneNoteTone: 'pending' });
     }
 
     const downloadItems = items.filter((item) => item.sourceUri.includes('com.android.providers.downloads.documents'));
@@ -527,38 +563,32 @@
     for (const item of downloadItems) {
       try {
         const result = await deleteNativeMedia(item.sourceUri);
-        updateUploadItem(item.localId, result?.deleted
-          ? { sourceUri: null, message: 'Deleted from phone', error: null }
-          : { message: 'Kept on phone', error: null });
+        updateUploadItem(item.localId, result?.deleted ? PHONE_DELETED : PHONE_KEPT);
+        counts[result?.deleted ? 'deleted' : 'kept'] += 1;
       } catch (error) {
         console.error('Could not delete uploaded Downloads media', error);
-        updateUploadItem(item.localId, {
-          error: error?.message || 'Could not delete these files from phone',
-          message: 'Still on phone'
-        });
+        updateUploadItem(item.localId, phoneFailed(error, 'Could not delete this file from phone'));
+        counts.failed += 1;
       }
     }
 
-    if (mediaStoreItems.length === 0) {
-      return;
+    if (mediaStoreItems.length > 0) {
+      try {
+        const result = await deleteNativeMedia(mediaStoreItems.map((item) => item.sourceUri));
+        for (const item of mediaStoreItems) {
+          updateUploadItem(item.localId, result?.deleted ? PHONE_DELETED : PHONE_KEPT);
+        }
+        counts[result?.deleted ? 'deleted' : 'kept'] += mediaStoreItems.length;
+      } catch (error) {
+        console.error('Could not delete uploaded media from phone', error);
+        for (const item of mediaStoreItems) {
+          updateUploadItem(item.localId, phoneFailed(error, 'Could not delete these files from phone'));
+        }
+        counts.failed += mediaStoreItems.length;
+      }
     }
 
-    try {
-      const result = await deleteNativeMedia(mediaStoreItems.map((item) => item.sourceUri));
-      for (const item of mediaStoreItems) {
-        updateUploadItem(item.localId, result?.deleted
-          ? { sourceUri: null, message: 'Deleted from phone', error: null }
-          : { message: 'Kept on phone', error: null });
-      }
-    } catch (error) {
-      console.error('Could not delete uploaded media from phone', error);
-      for (const item of mediaStoreItems) {
-        updateUploadItem(item.localId, {
-          error: error?.message || 'Could not delete these files from phone',
-          message: 'Still on phone'
-        });
-      }
-    }
+    showPhoneDeleteNotice(counts);
   }
 
   function requestDeleteAllUploads() {
@@ -578,9 +608,34 @@
     loadBrowsePage(null);
   }
 
+  async function choosePickerApp() {
+    showPickerSheet = true;
+    if (pickerApps.length === 0 && !pickerAppsLoading) {
+      pickerAppsLoading = true;
+      try {
+        pickerApps = await listPickerApps();
+      } catch (error) {
+        console.error('Could not list picker apps', error);
+      } finally {
+        pickerAppsLoading = false;
+      }
+    }
+  }
+
+  function onPickerChosen(choice) {
+    pickerChoice = choice;
+    savePickerChoice(choice);
+    showPickerSheet = false;
+    openPicker();
+  }
+
   async function openPicker() {
+    if (canChoosePickerApp && !pickerChoice) {
+      choosePickerApp();
+      return;
+    }
     try {
-      const nativeFiles = await pickNativeMedia();
+      const nativeFiles = await pickNativeMedia(pickerChoice?.packageName ?? null);
       if (nativeFiles !== null) {
         if (nativeFiles.length > 0) {
           enqueueFiles(nativeFiles);
@@ -589,6 +644,13 @@
       }
     } catch (error) {
       console.error('Native media picker failed', error);
+      if (pickerChoice?.packageName) {
+        // The chosen app is gone or refused: ask again instead of silently using another one.
+        pickerChoice = null;
+        savePickerChoice(null);
+        choosePickerApp();
+        return;
+      }
     }
 
     allowNextBackground();
@@ -767,6 +829,9 @@
           copiedLocalId={copiedUploadLocalId}
           bind:showQueue={showUploadQueue}
           onPick={openPicker}
+          phoneNotice={phoneDeleteNotice}
+          pickerLabel={canChoosePickerApp ? (pickerChoice?.label ?? null) : undefined}
+          onChangePicker={choosePickerApp}
           onBack={goHome}
           onRequestDeleteAll={requestDeleteAllUploads}
           onCopyName={copyUploadFileName}
@@ -821,6 +886,18 @@
         count={deletableUploadItems.length}
         onCancel={() => showDeleteAllDialog = false}
         onConfirm={confirmDeleteAllUploads}
+      />
+    </div>
+  {/if}
+
+  {#if showPickerSheet}
+    <div class="vault-view">
+      <PickerAppSheet
+        apps={pickerApps}
+        loading={pickerAppsLoading}
+        current={pickerChoice?.packageName}
+        onChoose={onPickerChosen}
+        onCancel={() => showPickerSheet = false}
       />
     </div>
   {/if}
