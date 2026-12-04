@@ -4,19 +4,17 @@ Private Capacitor + SvelteKit mobile client for browsing and uploading HornyGrai
 
 ## Current UX
 
-- The home screen is a neutral chooser, not a gallery-first or upload-first screen.
-- Users must enter the shared access code before browsing or opening saved media.
-- Users explicitly choose `Browse Grail` or `Upload Media` on entry.
-- The randomized gallery is loaded only after the user opens browse mode.
-- Upload UI and queue details stay hidden until the user opens upload mode or resumes an active queue.
+- Users enter the passphrase before anything private is shown or uploaded.
+- After unlocking, the app opens on **Browse**: tag chips over a shuffled 3-column grid that loads more as you scroll.
+- **Add** (the other tab) picks files and shows the upload queue. The app opens on Add instead when uploads were interrupted, so you see them pick up again.
+- Items open in a full-screen viewer over the grid; swipe moves through the grid, the phone's Back button closes it where you left off. A saved upload's Open button shows it in the same viewer.
 
 ## Implemented MVP
 
 - Private build-time config from `mobile.private.json`.
 - Shared-code unlock flow backed by `POST /auth/mobile/session`.
-- Chooser-first home screen with explicit browse and upload entry points.
+- Browse and Add tabs on one page.
 - Randomized browse feed backed by authenticated `GET /api/mobile/browse/random`.
-- Single media detail route at `/image/[id]`.
 - Native Android media selection preserves eligible MediaStore URIs for optional system-confirmed deletion after upload; web builds use the standard file picker.
 - SHA-256 duplicate detection over original bytes.
 - Integrity checks (duplicates and repair) through `GET /api/assets/{id}/integrity` with the passphrase session.
@@ -24,6 +22,17 @@ Private Capacitor + SvelteKit mobile client for browsing and uploading HornyGrai
 - Metadata registration through `POST /api/`.
 - Per-file upload states with retry, repair, cancellation, and duplicate outcomes.
 - Android Capacitor shell with a native `HornyGrailMedia` thumbnail plugin.
+
+## Code Layout
+
+The app has one page, `src/routes/+page.svelte`. It decides what is on screen and connects buttons to small state classes (Svelte 5 runes) in `src/lib/stores/`:
+
+- `vaultSession.svelte.js`: unlocking with the passphrase, and locking again
+- `browseFeed.svelte.js`: the shuffled grid, its pages, tag filter and tag counts
+- `uploadQueue.svelte.js`: the upload queue, saved to IndexedDB, and deleting saved files from the phone (with the notice saying what happened)
+- `pickerChoice.svelte.js`: which Android app Choose files opens, asked once and remembered
+
+Views live in `src/lib/components/` and only display props and report taps. Pure rules live in `src/lib/mobile/` and are tested in `tests/` (`uploadFlowCore.js` is the upload flow; `uploadDisplay.js` says when a file may be deleted from the phone). `src/lib/actions/nearViewport.js` loads the next page when the end of the grid comes near. Colours, resets and the classes several views share are in `src/lib/styles/app.css`.
 
 ## Stack
 

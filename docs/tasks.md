@@ -40,11 +40,12 @@ Desktop app:
 Mobile app:
 
 - [x] Capacitor + SvelteKit private mobile client
-- [x] Chooser-first home screen with explicit browse and upload modes
+- [x] Browse and Add tabs; opens on Browse after unlocking
 - [x] On-demand randomized browse instead of loading browse content immediately on app entry
 - [x] Duplicate-aware upload queue with retry, cancel, and repair behavior
 - [x] Android-native WebM thumbnail bridge through `HornyGrailMedia`
-- [x] Item detail view with integrity visibility
+- [x] One viewer for the grid and for saved uploads (the separate detail page was removed)
+- [x] Readable layout: state in `VaultSession`, `BrowseFeed`, `UploadQueue` and `PickerChoice` classes, views only display
 
 Backend:
 
@@ -118,4 +119,3 @@ This priority order assumes uploads are mainly done by you through the private d
 - [ ] Add a clearer logging and monitoring strategy across backend and clients
 - [ ] Document monitoring, alerting, and operational runbooks
 - [ ] Decide whether smaller or per-platform ffmpeg bundles are needed
-- [ ] Revisit whether the chooser screen should remain minimal or become more branded
