@@ -1,15 +1,18 @@
 <script>
+  import { nearViewport } from '$lib/actions/nearViewport.js';
+
   /**
+   * The Browse tab: tag chips over a 3-column grid that loads more as you scroll.
    * @type {{
-   *   summary: string,
    *   loading: boolean,
    *   error: string | null,
    *   items: any[],
    *   loadingMore: boolean,
    *   hasMore: boolean,
-   *   sentinel?: HTMLElement,
+   *   canLoadMore: boolean,
    *   tagSummary?: { tags: { tag: string, count: number }[], total: number, untagged: number } | null,
    *   filter: { tags: string[], untagged: boolean },
+   *   onLoadMore: () => void,
    *   onToggleTag: (tag: string) => void,
    *   onShowAll: () => void,
    *   onShowUntagged: () => void,
@@ -19,8 +22,8 @@
    * }}
    */
   let {
-    summary, loading, error, items, loadingMore, hasMore, sentinel = $bindable(),
-    tagSummary = null, filter, onToggleTag, onShowAll, onShowUntagged, onRefresh, onOpen, onAdd
+    loading, error, items, loadingMore, hasMore, canLoadMore, tagSummary = null, filter,
+    onLoadMore, onToggleTag, onShowAll, onShowUntagged, onRefresh, onOpen, onAdd
   } = $props();
 
   const isFiltered = $derived(filter.untagged || filter.tags.length > 0);
@@ -78,14 +81,14 @@
 {:else}
   <section class="gallery-grid" aria-label="Randomized gallery">
     {#each items as item, index (item.id)}
-      <a class="gallery-card" href={item.detailUrl} data-id={item.id} onclick={(event) => { event.preventDefault(); onOpen(index); }}>
+      <button class="gallery-card" type="button" data-id={item.id} onclick={() => onOpen(index)}>
         <img src={item.thumbnailUrl} alt={item.kind === 'video' ? 'Video thumbnail' : 'Image thumbnail'} loading="lazy" />
         {#if item.kind === 'video'}
           <span class="video-badge" aria-label="Video">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>
           </span>
         {/if}
-      </a>
+      </button>
     {/each}
   </section>
 
@@ -95,7 +98,7 @@
     <p class="footer-note">End of this mix.</p>
   {/if}
 
-  <div bind:this={sentinel} class="scroll-sentinel" aria-hidden="true"></div>
+  <div use:nearViewport={{ enabled: canLoadMore, onNear: onLoadMore }} class="scroll-sentinel" aria-hidden="true"></div>
 {/if}
 
 <style>
@@ -120,6 +123,14 @@
     overflow: hidden;
     border-radius: 4px;
     background: #2b231e;
+  }
+
+  .gallery-card {
+    display: block;
+    width: 100%;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
   }
 
   .gallery-card img {

@@ -1,5 +1,4 @@
-// The browse tag filter, shared between the home page and the detail page so swiping to the
-// next item stays inside the filter. It lives in memory only: a restart shows everything.
+// The browse tag filter. It lives in memory only: a restart shows everything.
 
 /** @typedef {{ tags: string[], untagged: boolean }} BrowseFilter */
 

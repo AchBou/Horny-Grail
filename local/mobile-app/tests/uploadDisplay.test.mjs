@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   CANCELLABLE_STATUSES,
   canCancel,
-  detailUrlForUpload,
   formatFileSize,
   isVideoUpload,
   statusText,
@@ -49,9 +48,4 @@ test('detects videos by MIME type or extension', () => {
   assert.equal(isVideoUpload({ file: { type: 'video/mp4' }, name: 'a.bin' }), true);
   assert.equal(isVideoUpload({ file: { type: '' }, name: 'clip.WEBM' }), true);
   assert.equal(isVideoUpload({ file: { type: 'image/png' }, name: 'a.png' }), false);
-});
-
-test('links saved items to their detail page', () => {
-  assert.equal(detailUrlForUpload({ id: 'abc' }), '/image/abc');
-  assert.equal(detailUrlForUpload({ id: null }), '');
 });

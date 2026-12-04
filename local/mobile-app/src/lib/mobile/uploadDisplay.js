@@ -79,10 +79,6 @@ export function canCancel(item) {
   return CANCELLABLE_STATUSES.has(item.status);
 }
 
-export function detailUrlForUpload(item) {
-  return item.id ? `/image/${item.id}` : '';
-}
-
 /**
  * True when the file may be deleted from the phone: the upload flow ended with the server
  * confirming the item and both of its files ('complete'), or found it already saved

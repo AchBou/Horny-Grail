@@ -1,17 +1,29 @@
 <script>
-  import { createEventDispatcher } from 'svelte';
+  /**
+   * The unlock screen: one passphrase field and a button.
+   * @type {{
+   *   code: string,
+   *   busy?: boolean,
+   *   error?: string,
+   *   title?: string,
+   *   copy?: string,
+   *   submitLabel?: string,
+   *   onSubmit: () => void
+   * }}
+   */
+  let {
+    code = $bindable(''),
+    busy = false,
+    error = '',
+    title = 'Unlock HornyGrail',
+    copy = 'Enter the access code to browse your private collection.',
+    submitLabel = 'Continue',
+    onSubmit
+  } = $props();
 
-  export let code = '';
-  export let busy = false;
-  export let error = '';
-  export let title = 'Unlock HornyGrail';
-  export let copy = 'Enter the access code to browse your private collection.';
-  export let submitLabel = 'Continue';
-
-  const dispatch = createEventDispatcher();
-
-  function submit() {
-    dispatch('submit');
+  function submit(event) {
+    event.preventDefault();
+    onSubmit();
   }
 </script>
 
@@ -21,7 +33,7 @@
     <h1>{title}</h1>
     <p class="copy">{copy}</p>
 
-    <form class="gate-form" on:submit|preventDefault={submit}>
+    <form class="gate-form" onsubmit={submit}>
       <label class="field">
         <span>Access code</span>
         <input

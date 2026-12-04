@@ -1,7 +1,6 @@
 <script>
   import {
     canCancel,
-    detailUrlForUpload,
     formatFileSize,
     isDeletableFromPhone,
     isVideoUpload,
@@ -27,6 +26,7 @@
    *   onBack: () => void,
    *   onRequestDeleteAll: () => void,
    *   onCopyName: (item: any) => void,
+   *   onOpen: (id: string) => void,
    *   onCancel: (localId: string) => void,
    *   onRetry: (localId: string) => void,
    *   onDeleteFromPhone: (localId: string) => void,
@@ -50,6 +50,7 @@
     onBack,
     onRequestDeleteAll,
     onCopyName,
+    onOpen,
     onCancel,
     onRetry,
     onDeleteFromPhone,
@@ -157,9 +158,9 @@
                   <button class="text-button strong" type="button" onclick={() => onRetry(item.localId)}>Retry</button>
                 {/if}
                 {#if item.id && (item.status === 'complete' || item.status === 'duplicate')}
-                  <a class="upload-action" href={detailUrlForUpload(item)} aria-label={`Open ${item.name}`} title="Open">
+                  <button class="upload-action" type="button" onclick={() => onOpen(item.id)} aria-label={`Open ${item.name}`} title="Open">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4 11 13M20 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4" /></svg>
-                  </a>
+                  </button>
                 {/if}
                 {#if isDeletableFromPhone(item)}
                   <button class="upload-action danger" type="button" onclick={() => onDeleteFromPhone(item.localId)} aria-label={`Delete ${item.name} from phone`} title="Delete from phone">

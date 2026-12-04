@@ -1,0 +1,170 @@
+/*
+ * Styles for the whole app: colours and fonts, small resets, and the few classes that several
+ * views share (buttons, eyebrow labels, headings). Each component keeps its own styles.
+ *
+ * The shared classes only apply inside `.vault-view` wrappers, so the unlock screen and the
+ * viewer keep their own look.
+ */
+
+:root {
+  --bg-base: #f3eee6;
+  --bg-surface: rgba(255, 255, 255, 0.68);
+  --bg-surface-strong: #fffdf9;
+  --bg-tint: rgba(255, 255, 255, 0.46);
+  --text-strong: #221813;
+  --text-body: #65574c;
+  --text-muted: #93867b;
+  --stroke-soft: rgba(40, 29, 22, 0.07);
+  --stroke-strong: rgba(40, 29, 22, 0.12);
+  --shadow-soft: 0 8px 24px rgba(40, 29, 22, 0.045);
+  --shadow-panel: 0 14px 32px rgba(40, 29, 22, 0.06);
+  --accent: #1d7a6d;
+  --accent-strong: #17110d;
+  --accent-warm: #d5662a;
+  --font-ui: 'Avenir Next', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+}
+
+/* ---- Resets ---- */
+
+html {
+  min-height: 100%;
+  background: var(--bg-base);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--bg-base);
+  color: var(--text-strong);
+  font-family: var(--font-ui);
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+a,
+button,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Focus rings for keyboards only, not for taps. */
+a:focus,
+button:focus,
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(29, 122, 109, 0.8);
+  outline-offset: 2px;
+}
+
+/* ---- Shared by the Browse and Add views ---- */
+
+/* The wrappers only give these styles a hook; their sections stay direct grid items. */
+.vault-view {
+  display: contents;
+}
+
+:where(.vault-view) h1,
+:where(.vault-view) h2,
+:where(.vault-view) h3,
+:where(.vault-view) p,
+:where(.vault-view) strong {
+  margin: 0;
+}
+
+:where(.vault-view) h1 {
+  font-size: clamp(1.85rem, 9vw, 3.3rem);
+  line-height: 0.94;
+  letter-spacing: -0.07em;
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
+:where(.vault-view) h2 {
+  font-size: clamp(1.45rem, 6.5vw, 2.05rem);
+  line-height: 1;
+  letter-spacing: -0.05em;
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
+:where(.vault-view) h3 {
+  font-size: 1rem;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-family: var(--font-ui);
+  font-weight: 700;
+}
+
+.vault-view .eyebrow {
+  margin-bottom: 0.45rem;
+  color: #9a5d3a;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.vault-view .primary-button,
+.vault-view .secondary-button,
+.vault-view .soft-button {
+  min-height: 3rem;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.82rem 1.05rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+}
+
+.vault-view .primary-button {
+  background: var(--accent-strong);
+  color: #fffaf5;
+  box-shadow: 0 10px 22px rgba(23, 17, 13, 0.13);
+}
+
+.vault-view .secondary-button,
+.vault-view .soft-button {
+  border: 1px solid var(--stroke-strong);
+  background: rgba(255, 255, 255, 0.54);
+  color: #33261f;
+}
+
+.vault-view .section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.vault-view .media-badge {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  border-radius: 999px;
+  padding: 0.28rem 0.5rem;
+  background: rgba(23, 17, 13, 0.88);
+  color: #fff9f3;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}

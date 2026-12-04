@@ -4,7 +4,7 @@ import { normalizeMediaViews } from '../src/lib/mobile/items.js';
 
 const id = 'a'.repeat(64);
 
-test('turns browse items into views with signed URLs and a detail link', () => {
+test('turns browse items into views with signed URLs', () => {
   const [view] = normalizeMediaViews({
     items: [{ id, ext: 'WEBM', fileUrl: 'https://s3/file', thumbnailUrl: 'https://s3/thumb', date: '2026-01-01' }]
   });
@@ -14,7 +14,6 @@ test('turns browse items into views with signed URLs and a detail link', () => {
   assert.equal(view.kind, 'video');
   assert.equal(view.fileUrl, 'https://s3/file');
   assert.equal(view.thumbnailUrl, 'https://s3/thumb');
-  assert.equal(view.detailUrl, `/image/${id}`);
   assert.deepEqual(view.tags, []);
 });
 
