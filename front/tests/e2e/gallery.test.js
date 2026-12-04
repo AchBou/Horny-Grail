@@ -62,6 +62,8 @@ test('an item opens full screen over the grid; arrows move, Esc closes, the grid
 });
 
 test('the Back button closes the viewer without reshuffling', async ({ page }) => {
+	// Wait for the whole grid before noting its order (reading it earlier gives []).
+	await expect(tiles(page)).toHaveCount(6);
 	const order = await tileIds(page);
 
 	await tiles(page).nth(2).click();
